@@ -1153,36 +1153,29 @@ function mod.Start()
 		log("registered /linkcmd")
 	end
 
-	-- Hook into e2en ChatModule.OnMessageDelivered for sound/visual effects on
-	-- messages sent through the game's existing chat bar (not through /link).
-	-- This runs after each message the game's proximity system approves.
+	-- Route ALL regular chat through link.lua's full pipeline.
+	-- OnMessageDelivered fires once per message (for the sender) after the game's
+	-- proximity system approves it. submit() handles bubbles, effects, logging, and
+	-- language encoding — no /link prefix needed.
 	local E2EnChatModule = findE2EnChatModule()
 	if E2EnChatModule and type(E2EnChatModule.OnMessageDelivered) == "function" then
+		-- Suppress Roblox auto-bubbles so only link.lua's BillboardGui ones appear
+		local bubbleCfg = svc:FindFirstChildOfClass("BubbleChatConfiguration")
+		if bubbleCfg and bubbleCfg.Enabled then
+			bubbleCfg.Enabled = false
+			log("disabled BubbleChatConfiguration")
+		end
 		E2EnChatModule.OnMessageDelivered(function(message, sender)
 			if not on then return end
-			local actor = owner(sender)
-			if not actor then return end
-			local text = message.Text
-			-- Strip Roblox rich-text and kind prefix before passing to effects
-			text = text:gsub("<[^>]+>", ""):gsub("&lt;", "<"):gsub("&gt;", ">"):gsub("&amp;", "&")
-			local ctx = {
-				loudguy = sender,
-				actor = actor,
-				str = text,
-				kind = "Normal",
-				mode = sender.Character and sender.Character:FindFirstChild("PlayerData")
-					and sender.Character.PlayerData:GetAttribute("CurrentLanguage") or "Default",
-				stamp = stamp(),
-				flagged = flagged(sender),
-				down = false,
-				merry = tonumber(sender:GetAttribute("Merriment")) or 0,
-				origin = actor:FindFirstChild("HumanoidRootPart")
-					and actor.HumanoidRootPart.Position,
-				range = opts.range,
-			}
-			task.spawn(effects, ctx)
+			local body = message.Text
+			body = body:gsub("<[^>]+>", ""):gsub("&lt;", "<"):gsub("&gt;", ">"):gsub("&amp;", "&")
+			body = body:match("^%s*(.-)%s*$") or body
+			if body == "" then return end
+			local kind = message.Metadata or ""
+			local prefix = kind == "Whisper" and "/w " or kind == "InnerThought" and "/t " or ""
+			submit(sender, prefix .. body)
 		end)
-		log("hooked e2en ChatModule.OnMessageDelivered for effects")
+		log("hooked e2en ChatModule.OnMessageDelivered — all chat routes through link")
 	end
 
 	uncensor(true)
@@ -1251,6 +1244,8 @@ function mod.Stop()
 			end
 		end
 	end
+	local bubbleCfg = svc:FindFirstChildOfClass("BubbleChatConfiguration")
+	if bubbleCfg then bubbleCfg.Enabled = true end
 	local old = link
 	link = nil
 	task.delay(3, function()
