@@ -8,6 +8,10 @@
 --   auto-start kept    (mod.Start() at the bottom)
 --   all optional deps  (Introductions, LanguageDictionary, etc.) are soft –
 --   the script keeps working when they are absent
+-- e2en game support (this test place uses ServerScriptService.MainModule / e2en):
+--   TextChatCommands /link /linkw /linkt added so players send via the native bar
+--   TextChatService:DisplayBubble() fallback when guppyco template is absent
+--   ChatModule.OnMessageDelivered hook for sound/visual effects
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -64,6 +68,7 @@ local conns = {}
 local watch = {}
 local rates = {}
 local seen = {}
+local textCmds = {}  -- TextChatCommand instances created by us
 
 local function log(...)
 	if opts.debug then
@@ -416,8 +421,14 @@ local function effects(ctx)
 end
 
 local function yeet(nosyguy, adornee, str)
-	if link and nosyguy.Parent == Players and str ~= "" then
+	if nosyguy.Parent ~= Players or str == "" then return end
+	if link and base then
 		link:FireClient(nosyguy, "post", { Adornee = adornee, Text = str })
+	else
+		-- guppyco not installed: fall back to Roblox speech bubbles
+		if adornee and adornee:IsA("BasePart") then
+			pcall(svc.DisplayBubble, svc, adornee, str)
+		end
 	end
 end
 
@@ -983,6 +994,20 @@ local function forwarder(plr, msg)
 	forward(plr, msg)
 end
 
+-- Returns the game's ChatModule table if this is an e2en MainModule game
+local function findE2EnChatModule()
+	local mm = ServerScriptService:FindFirstChild("MainModule")
+	if not mm then return nil end
+	local sys = mm:FindFirstChild("Systems")
+	if not sys then return nil end
+	local chat = sys:FindFirstChild("Chat")
+	if not chat then return nil end
+	local chatModuleScript = chat:FindFirstChild("ChatModule")
+	if not chatModuleScript then return nil end
+	local ok, result = pcall(require, chatModuleScript)
+	return ok and result or nil
+end
+
 function mod.Start()
 	if on then return false, "already on" end
 	on = true
@@ -1014,6 +1039,82 @@ function mod.Start()
 	ensureFolder(ServerStorage, "MessageLogs")
 	ensureFolder(ServerStorage, "CommandLogs")
 	ensureFolder(ServerStorage, "HelpLogs")
+
+	-- Register TextChatCommands so players can send through the game's native chat bar
+	-- without needing the guppyco DenDenMushi client GUI installed.
+	-- Usage: /link hello   /linkw psst   /linkt *thinks*   /linkcmd yell hello world
+	for _, def in {
+		{ alias = "/link",    prefix = ""    },
+		{ alias = "/linkw",   prefix = "/w " },
+		{ alias = "/linkt",   prefix = "/t " },
+	} do
+		local existing = svc:FindFirstChild("Link_" .. def.alias:sub(2))
+		if existing then existing:Destroy() end
+		local cmd = Instance.new("TextChatCommand")
+		cmd.Name = "Link_" .. def.alias:sub(2)
+		cmd.PrimaryAlias = def.alias
+		cmd.AutocompleteVisible = false
+		local capturedPrefix = def.prefix
+		cmd.Triggered:Connect(function(source, text)
+			local plr = Players:GetPlayerByUserId(source.UserId)
+			local body = text:match("^%S+%s+(.*%S)")
+			if not plr or not body then return end
+			submit(plr, capturedPrefix .. body)
+		end)
+		cmd.Parent = svc
+		table.insert(textCmds, cmd)
+		log("registered " .. def.alias)
+	end
+	-- /linkcmd for semicolon commands without guppyco
+	do
+		local existing = svc:FindFirstChild("Link_linkcmd")
+		if existing then existing:Destroy() end
+		local cmd = Instance.new("TextChatCommand")
+		cmd.Name = "Link_linkcmd"
+		cmd.PrimaryAlias = "/linkcmd"
+		cmd.AutocompleteVisible = false
+		cmd.Triggered:Connect(function(source, text)
+			local plr = Players:GetPlayerByUserId(source.UserId)
+			local body = text:match("^%S+%s+(.*%S)")
+			if not plr or not body then return end
+			task.spawn(route, plr, body)
+		end)
+		cmd.Parent = svc
+		table.insert(textCmds, cmd)
+		log("registered /linkcmd")
+	end
+
+	-- Hook into e2en ChatModule.OnMessageDelivered for sound/visual effects on
+	-- messages sent through the game's existing chat bar (not through /link).
+	-- This runs after each message the game's proximity system approves.
+	local E2EnChatModule = findE2EnChatModule()
+	if E2EnChatModule and type(E2EnChatModule.OnMessageDelivered) == "function" then
+		E2EnChatModule.OnMessageDelivered(function(message, sender)
+			if not on then return end
+			local actor = owner(sender)
+			if not actor then return end
+			local text = message.Text
+			-- Strip Roblox rich-text and kind prefix before passing to effects
+			text = text:gsub("<[^>]+>", ""):gsub("&lt;", "<"):gsub("&gt;", ">"):gsub("&amp;", "&")
+			local ctx = {
+				loudguy = sender,
+				actor = actor,
+				str = text,
+				kind = "Normal",
+				mode = sender.Character and sender.Character:FindFirstChild("PlayerData")
+					and sender.Character.PlayerData:GetAttribute("CurrentLanguage") or "Default",
+				stamp = stamp(),
+				flagged = flagged(sender),
+				down = false,
+				merry = tonumber(sender:GetAttribute("Merriment")) or 0,
+				origin = actor:FindFirstChild("HumanoidRootPart")
+					and actor.HumanoidRootPart.Position,
+				range = opts.range,
+			}
+			task.spawn(effects, ctx)
+		end)
+		log("hooked e2en ChatModule.OnMessageDelivered for effects")
+	end
 
 	uncensor(true)
 	link = folder:FindFirstChild(opts.linkname)
@@ -1059,6 +1160,10 @@ function mod.Stop()
 	table.clear(conns)
 	for _, conn in watch do conn:Disconnect() end
 	table.clear(watch)
+	for _, cmd in textCmds do
+		if cmd.Parent then cmd:Destroy() end
+	end
+	table.clear(textCmds)
 	if cmdlink and cmdlink.Parent then
 		cmdlink.OnServerInvoke = forwarder
 	end
