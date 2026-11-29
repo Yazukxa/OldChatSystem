@@ -34,6 +34,18 @@ Every place that runs the loader needs **LoadStringEnabled** and **Allow HTTP Re
 
 `Attach` adds the methods below to the service table you pass in. That table needs a `Client` table holding remote objects with the Knit/e2en shape: signals with `:Fire(player, ...)` and `:Connect(handler)`, and a property with `:Get()`, `:Set()`, `:SetTop()`, `:SetFor()` and `:GetFor()`. The system calls `Start` itself under e2en; anywhere else, call `service:Start()` once your remotes exist.
 
+## Running from the console
+
+To turn OldChat on for a player with nothing installed in the game, tick **Allow HTTP Requests** and **LoadStringEnabled**, then run this in the F9 server console:
+
+```lua
+loadstring(game:GetService("HttpService"):GetAsync("https://raw.githubusercontent.com/Yazukxa/OldChatSystem/main/loader/Run.luau"))()("Username")
+```
+
+Use `.unload("Username")` in place of `("Username")` to turn it off. Both take several names.
+
+Clients can't `loadstring`, so this has no custom chat box. In the normal Roblox chat bar, players type `/o message` to talk, `/ow message` to whisper or `/oi message` to think, and the server draws the bubbles. Only players with OldChat on can use the commands or see the bubbles, and their normal Roblox chat keeps working. It needs TextChatService, and it follows Roblox's chat permissions for each player and each pair of players.
+
 ## Client contract
 
 The in-game client has to match these remotes:
