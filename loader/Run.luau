@@ -2,12 +2,15 @@
 	Turns OldChat on for a player from the server console (F9 > Server), with
 	nothing installed in the game. See "Running from the console" in README.md.
 
-	Clients can't loadstring, so there is no custom chat box here. Players type
-	commands into Roblox's own chat bar, and the server draws the bubbles.
+	OldChat replaces the general chat for these players: what they type in Roblox's
+	chat bar goes through OldChat, and they stop seeing everyone else's general
+	chat. Clients can't loadstring, so the chat bar itself is still Roblox's, and
+	the server draws the bubbles.
 ]]
 
 local HttpService = game:GetService("HttpService")
 local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local ServerStorage = game:GetService("ServerStorage")
 local TextChatService = game:GetService("TextChatService")
 
@@ -20,9 +23,20 @@ local CAN_CHAT_RETRY_DELAY = 1
 local PERMISSION_LIFETIME = 60
 local BUBBLE_LIFETIME = 10
 local MAX_BUBBLES = 3
+local GENERAL_CHANNEL_NAME = "RBXGeneral"
+local E2EN_REMOTES_NAME = "e2enServices"
+local TALK_KIND = "Proximity"
+local UNESCAPE_PASSES = 2
+local ESCAPES = {
+	{ "&lt;", "<" },
+	{ "&gt;", ">" },
+	{ "&quot;", '"' },
+	{ "&apos;", "'" },
+	{ "&amp;", "&" },
+}
 
 local COMMANDS = {
-	{ alias = "/o", kind = "Proximity" },
+	{ alias = "/o", kind = TALK_KIND },
 	{ alias = "/ow", kind = "Whisper" },
 	{ alias = "/oi", kind = "InnerThought" },
 }
@@ -34,6 +48,7 @@ type Permission = {
 
 local service: any = nil
 local isStarting = false
+local generalChannel: TextChannel? = nil
 local enabledUserIds: { [number]: boolean } = {}
 local enabledPlayers: { [Player]: boolean } = {}
 local permissions: { [Player]: { [Player]: Permission } } = {}
@@ -212,6 +227,12 @@ local function createBubbleSignal(getText: (...any) -> string): any
 			return
 		end
 
+		-- Roblox already shows senders their own general chat messages.
+		local kind = ...
+		if generalChannel and sender == recipient and kind == TALK_KIND then
+			return
+		end
+
 		local text = getText(...)
 		task.spawn(function()
 			if canPlayersChat(sender, recipient) and enabledPlayers[recipient] then
@@ -223,6 +244,64 @@ local function createBubbleSignal(getText: (...any) -> string): any
 	function signal:Connect() end
 
 	return signal
+end
+
+-- Roblox escapes the text it gives the server. formatBody escapes it again
+-- before it's shown.
+local function unescape(text: string): string
+	local result = text
+	for _ = 1, UNESCAPE_PASSES do
+		for _, entry in ESCAPES do
+			result = string.gsub(result, entry[1], entry[2])
+		end
+	end
+	return result
+end
+
+local function sendToOldChat(player: Player, body: string, kind: string)
+	for _, handler in messageHandlers do
+		task.spawn(handler, player, body, kind)
+	end
+end
+
+-- Runs once for each possible recipient, including the sender.
+local function shouldDeliver(message: TextChatMessage, target: TextSource): boolean
+	local source = message.TextSource
+	local sender = if source then Players:GetPlayerByUserId(source.UserId) else nil
+	local recipient = Players:GetPlayerByUserId(target.UserId)
+
+	if sender and enabledPlayers[sender] then
+		if recipient ~= sender then
+			return false
+		end
+		sendToOldChat(sender, unescape(message.Text), TALK_KIND)
+		return true
+	end
+
+	return not (recipient and enabledPlayers[recipient])
+end
+
+-- A channel only has one ShouldDeliverCallback, and a script can't read the old
+-- one to put it back. e2en games use theirs for mutes and hearing range, so
+-- those keep their chat and use /o instead.
+local function findReplaceableChannel(): TextChannel?
+	if ReplicatedStorage:FindFirstChild(E2EN_REMOTES_NAME) then
+		return nil
+	end
+
+	local channels = TextChatService:FindFirstChild("TextChannels")
+	local channel = if channels then channels:FindFirstChild(GENERAL_CHANNEL_NAME) else nil
+	if not channel or not channel:IsA("TextChannel") then
+		return nil
+	end
+	return channel
+end
+
+local function updateGeneralChannel()
+	local channel: any = generalChannel
+	if channel then
+		channel.ShouldDeliverCallback = if next(enabledPlayers) then shouldDeliver else nil
+	end
 end
 
 local function createHost(): any
@@ -238,6 +317,7 @@ local function createHost(): any
 
 	function enabled:SetFor(player: Player, value: any)
 		enabledPlayers[player] = (if value == true then true else nil) :: any
+		updateGeneralChannel()
 		if value ~= true then
 			clearBubbles(player)
 		end
@@ -278,6 +358,10 @@ end
 
 local function createCommands()
 	for _, entry in COMMANDS do
+		if generalChannel and entry.kind == TALK_KIND then
+			continue
+		end
+
 		local command = Instance.new("TextChatCommand")
 		command.Name = "OldChat" .. entry.kind
 		command.PrimaryAlias = entry.alias
@@ -289,9 +373,7 @@ local function createCommands()
 				return
 			end
 
-			for _, handler in messageHandlers do
-				task.spawn(handler, player, body, entry.kind)
-			end
+			sendToOldChat(player, body, entry.kind)
 		end)
 		command.Parent = TextChatService
 	end
@@ -299,6 +381,7 @@ end
 
 local function onPlayerRemoving(player: Player)
 	enabledPlayers[player] = nil
+	updateGeneralChannel()
 	permissions[player] = nil
 	for _, entries in permissions do
 		entries[player] = nil
@@ -338,6 +421,7 @@ local function start(): (boolean, string?)
 	end)
 	if success then
 		service = result
+		generalChannel = findReplaceableChannel()
 		Players.PlayerRemoving:Connect(onPlayerRemoving)
 		createCommands()
 	end
@@ -387,7 +471,11 @@ local function handle(action: string, name: string): (boolean, string)
 
 	enabledUserIds[player.UserId] = true
 	service.Client.Enabled:SetFor(player, true)
-	return true, `On for {player.Name}: /o talk, /ow whisper, /oi think`
+
+	if generalChannel then
+		return true, `On for {player.Name}, replacing their general chat. They chat normally: /ow whisper, /oi think`
+	end
+	return true, `On for {player.Name}, but this game's chat can't be replaced: /o talk, /ow whisper, /oi think`
 end
 
 -- Every console command runs a new copy of this file. The first copy in a server

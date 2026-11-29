@@ -44,7 +44,11 @@ loadstring(game:GetService("HttpService"):GetAsync("https://raw.githubuserconten
 
 Use `.unload("Username")` in place of `("Username")` to turn it off. Both take several names.
 
-Clients can't `loadstring`, so this has no custom chat box. In the normal Roblox chat bar, players type `/o message` to talk, `/ow message` to whisper or `/oi message` to think, and the server draws the bubbles. Only players with OldChat on can use the commands or see the bubbles, and their normal Roblox chat keeps working. It needs TextChatService, and it follows Roblox's chat permissions for each player and each pair of players.
+OldChat replaces the general chat for these players. In the Roblox chat bar, they type normally to talk, `/ow message` to whisper or `/oi message` to think. Only players with OldChat on see those messages, and players with it on don't see anyone else's general chat. Roblox's own `/w` and team chat aren't changed. It needs TextChatService, and it follows Roblox's chat permissions for each player and each pair of players.
+
+Clients can't `loadstring`, so the chat bar and chat window are still Roblox's. Players see their own message the way Roblox shows it, and the server draws the other bubbles.
+
+While anyone has OldChat on, this sets `ShouldDeliverCallback` on `RBXGeneral`. If the game already set its own, that one is lost until the game sets it again or the server restarts, including any mutes or proximity rules in it. e2en games rely on theirs, so it's left alone there. In e2en games, and in games without `RBXGeneral`, players keep normal chat and use `/o message` to talk.
 
 ## Client contract
 
