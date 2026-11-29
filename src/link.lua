@@ -986,12 +986,35 @@ end
 function mod.Start()
 	if on then return false, "already on" end
 	on = true
-	local folder = remotes()
-	if not folder then
-		on = false
-		warn("link: ReplicatedStorage.Remotes is missing — create a Folder named 'Remotes' there")
-		return false
+
+	-- Auto-create all infrastructure a test place won't have pre-built
+	local function ensureFolder(parent, name)
+		local f = parent:FindFirstChild(name)
+		if not f then
+			f = Instance.new("Folder")
+			f.Name = name
+			f.Parent = parent
+			log("auto-created Folder: " .. name)
+		end
+		return f
 	end
+	local function ensureRemoteEvent(parent, name)
+		local r = parent:FindFirstChild(name)
+		if not r or not r:IsA("RemoteEvent") then
+			r = Instance.new("RemoteEvent")
+			r.Name = name
+			r.Parent = parent
+			log("auto-created RemoteEvent: " .. name)
+		end
+		return r
+	end
+
+	local folder = remotes() or ensureFolder(ReplicatedStorage, "Remotes")
+	ensureRemoteEvent(folder, "ClientEffects")
+	ensureFolder(ServerStorage, "MessageLogs")
+	ensureFolder(ServerStorage, "CommandLogs")
+	ensureFolder(ServerStorage, "HelpLogs")
+
 	uncensor(true)
 	link = folder:FindFirstChild(opts.linkname)
 	if not link then
