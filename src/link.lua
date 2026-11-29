@@ -420,15 +420,84 @@ local function effects(ctx)
 	end
 end
 
+local BUBBLE_LIFETIME = 10
+local MAX_BUBBLES    = 3
+local GUI_PREFIX     = "LinkBubble_"
+
+local function makeBubble(nosyguy, head, str)
+	local pgui = nosyguy:FindFirstChildOfClass("PlayerGui")
+	if not pgui then return end
+
+	local name = GUI_PREFIX .. (Players:GetPlayerFromCharacter(head.Parent) or nosyguy).UserId
+	local gui = pgui:FindFirstChild(name)
+	if not gui then
+		gui = Instance.new("BillboardGui")
+		gui.Name = name
+		gui.AlwaysOnTop = false
+		gui.ResetOnSpawn = false
+		gui.MaxDistance = 100
+		gui.Size = UDim2.fromOffset(300, 240)
+		gui.SizeOffset = Vector2.new(0, 0.5)
+		gui.StudsOffsetWorldSpace = Vector3.new(0, 2, 0)
+		local layout = Instance.new("UIListLayout")
+		layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+		layout.VerticalAlignment = Enum.VerticalAlignment.Bottom
+		layout.SortOrder = Enum.SortOrder.LayoutOrder
+		layout.Padding = UDim.new(0, 4)
+		layout.Parent = gui
+		gui.Parent = pgui
+	end
+	gui.Adornee = head
+
+	local count = (gui:GetAttribute("Count") or 0) + 1
+	gui:SetAttribute("Count", count)
+
+	local label = Instance.new("TextLabel")
+	label.Name = "Bubble"
+	label.LayoutOrder = count
+	label.AutomaticSize = Enum.AutomaticSize.XY
+	label.BackgroundColor3 = Color3.fromRGB(250, 250, 250)
+	label.BackgroundTransparency = 0.1
+	label.Font = Enum.Font.GothamMedium
+	label.RichText = true
+	label.TextColor3 = Color3.fromRGB(57, 59, 61)
+	label.TextSize = 16
+	label.TextWrapped = true
+	label.Text = str
+	Instance.new("UICorner", label).CornerRadius = UDim.new(0, 10)
+	local pad = Instance.new("UIPadding", label)
+	pad.PaddingTop    = UDim.new(0, 6)
+	pad.PaddingBottom = UDim.new(0, 6)
+	pad.PaddingLeft   = UDim.new(0, 10)
+	pad.PaddingRight  = UDim.new(0, 10)
+	Instance.new("UISizeConstraint", label).MaxSize = Vector2.new(290, math.huge)
+	label.Parent = gui
+
+	-- trim to MAX_BUBBLES
+	local bubbles = {}
+	for _, c in gui:GetChildren() do
+		if c.Name == "Bubble" then table.insert(bubbles, c) end
+	end
+	table.sort(bubbles, function(a, b) return a.LayoutOrder < b.LayoutOrder end)
+	for i = 1, #bubbles - MAX_BUBBLES do bubbles[i]:Destroy() end
+
+	task.delay(BUBBLE_LIFETIME, function()
+		if label.Parent then label:Destroy() end
+		if gui.Parent and not gui:FindFirstChild("Bubble") then gui:Destroy() end
+	end)
+end
+
 local function yeet(nosyguy, adornee, str)
 	if nosyguy.Parent ~= Players or str == "" then return end
 	if link and base then
 		link:FireClient(nosyguy, "post", { Adornee = adornee, Text = str })
-	else
-		-- guppyco not installed: fall back to Roblox speech bubbles
-		if adornee and adornee:IsA("BasePart") then
-			pcall(svc.DisplayBubble, svc, adornee, str)
-		end
+		return
+	end
+	-- guppyco not installed: build BillboardGui directly in PlayerGui (server-side)
+	local head = adornee and adornee:IsA("BasePart") and adornee
+		or (adornee and adornee:FindFirstChild("Head"))
+	if head and head:IsA("BasePart") then
+		makeBubble(nosyguy, head, str)
 	end
 end
 
